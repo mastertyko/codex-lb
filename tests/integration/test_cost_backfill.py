@@ -191,3 +191,65 @@ async def test_watermark_equality_is_lifetime_inclusive_and_hourly_exclusive(db_
         boundary = await session.scalar(select(RequestLog).where(RequestLog.request_id == "boundary"))
         assert boundary is not None
         assert boundary.cost_usd == calculated_cost_from_log(boundary)
+
+
+async def test_gpt_62_request_log_pricing_and_historical_repair(async_client):
+    from app.modules.request_logs.repository import RequestLogsRepository
+
+    before = datetime(2027, 3, 1, 7, 59, 59)
+    cutoff = datetime(2027, 3, 1, 8)
+    async with SessionLocal() as session:
+        repo = RequestLogsRepository(session)
+        for request_id, instant in [("sol-promo", before), ("sol-list", cutoff)]:
+            await repo.add_log(
+                account_id=None,
+                request_id=request_id,
+                model="gpt-6.2-sol",
+                requested_at=instant,
+                input_tokens=0,
+                output_tokens=1_000,
+                latency_ms=100,
+                status="success",
+                error_code=None,
+                service_tier="ultrafast",
+                requested_service_tier="ultrafast",
+                actual_service_tier="ultrafast",
+            )
+        for request_id, tier, requested, instant in [
+            ("astra-default", "default", "priority", before),
+            ("astra-promo", "ultrafast", "ultrafast", before),
+            ("astra-list", "ultrafast", "ultrafast", cutoff),
+        ]:
+            session.add(
+                RequestLog(
+                    request_id=request_id,
+                    model="gpt-6.2-astra",
+                    requested_at=instant,
+                    input_tokens=1000,
+                    cached_input_tokens=500,
+                    output_tokens=100,
+                    status="success",
+                    service_tier=tier,
+                    requested_service_tier=requested,
+                    actual_service_tier=tier,
+                )
+            )
+        await session.commit()
+        assert (await backfill_missing_costs(session)).updated == 3
+        assert (await backfill_missing_costs(session)).updated == 0
+
+    response = await async_client.get("/api/request-logs?limit=100")
+    assert response.status_code == 200
+    rows = {row["requestId"]: row for row in response.json()["requests"]}
+    for key, cost in [
+        ("sol-promo", 0.03),
+        ("sol-list", 0.06),
+        ("astra-default", 0.0082),
+        ("astra-promo", 0.0246),
+        ("astra-list", 0.0492),
+    ]:
+        assert rows[key]["costUsd"] == pytest.approx(cost)
+    assert rows["sol-promo"]["pricingBasis"]["outputPer1M"] == 30
+    assert rows["sol-list"]["pricingBasis"]["outputPer1M"] == 60
+    assert rows["astra-default"]["requestedServiceTier"] == "priority"
+    assert rows["astra-default"]["actualServiceTier"] == "default"

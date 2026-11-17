@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import replace
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -198,3 +199,29 @@ def test_snapshot_rejects_long_context_rates_without_positive_threshold(prefix, 
         values["long_context_threshold_tokens"] = threshold
     with pytest.raises(ValueError, match="Missing context threshold"):
         catalog.decode_snapshot({"schema_version": 1, "models": {"gpt-test": values}})
+
+
+@pytest.mark.parametrize(("slug", "base"), [("gpt-6.2-astra", 8), ("gpt-6.2-sol", 2)])
+@pytest.mark.parametrize(("input_tokens", "input_factor", "output_factor"), [(272_000, 1, 1), (272_001, 2, 1.5)])
+@pytest.mark.parametrize(
+    ("tier", "instant", "speed"),
+    [
+        ("default", datetime(2026, 11, 17), 1),
+        ("priority", datetime(2026, 11, 17), 2),
+        ("ultrafast", datetime(2027, 3, 1, 7, 59, 59, 999999), 3),
+        ("ultrafast", datetime(2027, 3, 1, tzinfo=timezone(timedelta(hours=-8))), 6),
+    ],
+)
+def test_gpt_62_offline_rates_after_partial_refresh(
+    slug, base, input_tokens, input_factor, output_factor, tier, instant, speed
+):
+    catalog.install_prices({slug: ModelPrice(input_per_1m=base, cached_input_per_1m=base / 20, output_per_1m=5 * base)})
+    _, price = get_pricing_for_model(slug + "-2026-11-17", requested_at=instant)
+    usage = UsageTokens(
+        input_tokens=input_tokens, cached_input_tokens=100_000, cache_write_input_tokens=50_000, output_tokens=10_000
+    )
+    expected_input = (input_tokens - 150_000 + 100_000 * 0.05 + 50_000 * 1.25) * input_factor
+    expected_output = 10_000 * 5 * output_factor
+    assert calculate_cost_from_usage(usage, price, service_tier=tier) == pytest.approx(
+        base * speed * (expected_input + expected_output) / 1_000_000
+    )

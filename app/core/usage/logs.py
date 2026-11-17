@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime
 from math import isclose
 from typing import Protocol
 
@@ -28,6 +29,9 @@ CLIENT_DISCONNECT_ERROR_CODE = "client_disconnected"
 
 
 class RequestLogLike(Protocol):
+    @property
+    def requested_at(self) -> datetime | None: ...
+
     @property
     def model(self) -> str | None: ...
 
@@ -96,7 +100,7 @@ def calculated_cost_from_log(log: RequestLogLike, *, precision: int | None = Non
     usage = usage_tokens_from_log(log)
     if not usage:
         return None
-    resolved = get_pricing_for_model(log.model, None, None)
+    resolved = get_pricing_for_model(log.model, requested_at=log.requested_at)
     if not resolved:
         return None
     _, price = resolved
@@ -110,7 +114,7 @@ def calculated_cost_from_log(log: RequestLogLike, *, precision: int | None = Non
 
 def captured_cost_from_log(log: RequestLogLike) -> tuple[float | None, RequestPricingBasis | None]:
     usage = usage_tokens_from_log(log)
-    resolved = get_pricing_for_model(log.model) if log.model else None
+    resolved = get_pricing_for_model(log.model, requested_at=log.requested_at) if log.model else None
     if usage is None or resolved is None:
         return None, None
     model, price = resolved
@@ -145,7 +149,11 @@ def cost_breakdown_from_log(
     raw_total_usd: float | None = None
     total_usd: float | None = None
     if log.model:
-        resolved = (basis.model, basis.effective_price()) if basis else get_pricing_for_model(log.model, None, None)
+        resolved = (
+            (basis.model, basis.effective_price())
+            if basis
+            else get_pricing_for_model(log.model, requested_at=log.requested_at)
+        )
         if resolved is not None:
             _, price = resolved
             # Captured prices already include tier and long-context selection.

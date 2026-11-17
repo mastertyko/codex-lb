@@ -173,7 +173,10 @@ def merge_catalogs(primary: dict[str, ModelPrice], secondary: dict[str, ModelPri
                     (price.cached_input_per_1m, other.cached_input_per_1m),
                 )
             )
-            and price.long_context_threshold_tokens == other.long_context_threshold_tokens
+            and (
+                price.long_context_threshold_tokens == other.long_context_threshold_tokens
+                or (model in {"gpt-6.2-astra", "gpt-6.2-sol"} and price.long_context_threshold_tokens is None)
+            )
             and all(
                 value is None or asdict(other)[key] is None or math.isclose(value, asdict(other)[key], rel_tol=1e-6)
                 for key, value in values.items()

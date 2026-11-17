@@ -28,3 +28,7 @@ New priced subscription requests store the effective unit rates with the request
 For example, changing or removing a model from the active catalog after a request completes leaves that request's captured rates, total and breakdown intact. Historical rows without a snapshot remain unversioned. Missing-cost repair does not fabricate historical snapshots, and externally supplied provider totals keep their existing precedence.
 
 The nullable JSON column permits migration without repricing historical rows. Request details show the stored input, cached-input, cache-write and output rates per million tokens plus a short rate-card fingerprint; the API returns the complete fingerprint.
+
+## GPT-6.2 subscription estimates
+
+The bundled Astra and Sol rates cover the interval between model launch and availability in the pricing feeds. The single cache-write bucket in subscription usage uses the 30-minute rate. A request for Fast that reports default preserves both tier values and uses the default estimate. The Ultrafast promotion ends at 08:00 UTC on March 1, 2027. Historical repair uses the request timestamp so, for example, a February Ultrafast request repaired in March keeps the promotional estimate. [Astra pricing](https://developers.openai.com/api/docs/models/gpt-6.2-astra) · [Sol pricing](https://developers.openai.com/api/docs/models/gpt-6.2-sol)

@@ -1,0 +1,3 @@
+OpenAI publishes the list prices on the model pages for [Astra](https://developers.openai.com/api/docs/models/gpt-6.2-astra) and [Sol](https://developers.openai.com/api/docs/models/gpt-6.2-sol). The subscription usage payload used here exposes a single cache-write count. Estimates use the published 30-minute write rate for that bucket. For example, Sol Fast prices one million cached input tokens at twice the corresponding Standard rate for the same context length.
+
+A response reporting default after the client requested priority keeps both observations. The existing effective tier drives the API-equivalent estimate. Historical rows without a captured rate card keep the existing missing-cost repair semantics.

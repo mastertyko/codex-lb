@@ -340,6 +340,7 @@ class TestImagePricingPresent:
         from app.core.usage.logs import calculated_cost_from_log
 
         class _Log:
+            requested_at = None
             model = "gpt-image-2"
             service_tier = None
             input_tokens = 1000

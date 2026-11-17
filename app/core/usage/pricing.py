@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from datetime import datetime
 from fnmatch import fnmatchcase
 from typing import Iterable, Mapping
 
 from app.core.openai.models import ResponseUsage
 from app.core.usage.types import UsageCostByModel, UsageCostSummary
+from app.core.utils.time import to_utc_naive, utcnow
 
 
 @dataclass(frozen=True)
@@ -69,6 +71,7 @@ class CostItem:
     model: str
     usage: UsageTokens
     service_tier: str | None = None
+    requested_at: datetime | None = None
 
 
 def _as_number(value: int | float | None) -> float | None:
@@ -397,10 +400,39 @@ def resolve_model_alias(model: str, aliases: Mapping[str, str]) -> str | None:
     return max(matched, key=lambda item: item[0])[1]
 
 
+_GPT_62_MODEL = re.compile(r"gpt-6\.2-(?:astra|sol)(?:-\d{4}-\d{2}-\d{2})?", re.IGNORECASE)
+# Midnight in Los Angeles on March 1 is 08:00 UTC.
+_GPT_62_ULTRAFAST_LIST_PRICE_START = datetime(2027, 3, 1, 8)
+
+
+def _price_at(model: str, price: ModelPrice, requested_at: datetime | None) -> tuple[str, ModelPrice]:
+    if not _GPT_62_MODEL.fullmatch(model):
+        return model, price
+    instant = to_utc_naive(requested_at) if requested_at is not None else utcnow()
+    multiplier = 3 if instant < _GPT_62_ULTRAFAST_LIST_PRICE_START else 6
+
+    def scaled(rate: float | None) -> float | None:
+        return rate * multiplier if rate is not None else None
+
+    return model, replace(
+        price,
+        ultrafast_input_per_1m=price.input_per_1m * multiplier,
+        ultrafast_cached_input_per_1m=scaled(price.cached_input_per_1m),
+        ultrafast_cache_write_input_per_1m=scaled(price.cache_write_input_per_1m),
+        ultrafast_output_per_1m=price.output_per_1m * multiplier,
+        ultrafast_long_context_input_per_1m=scaled(price.long_context_input_per_1m),
+        ultrafast_long_context_cached_input_per_1m=scaled(price.long_context_cached_input_per_1m),
+        ultrafast_long_context_cache_write_input_per_1m=scaled(price.long_context_cache_write_input_per_1m),
+        ultrafast_long_context_output_per_1m=scaled(price.long_context_output_per_1m),
+    )
+
+
 def get_pricing_for_model(
     model: str,
     pricing: Mapping[str, ModelPrice] | None = None,
     aliases: Mapping[str, str] | None = None,
+    *,
+    requested_at: datetime | None = None,
 ) -> tuple[str, ModelPrice] | None:
     if not model:
         return None
@@ -413,18 +445,18 @@ def get_pricing_for_model(
     normalized = model.lower()
     for key, value in pricing.items():
         if key.lower() == normalized:
-            return key, value
+            return _price_at(key, value, requested_at)
 
     dated = re.fullmatch(r"(.+)-\d{4}-\d{2}-\d{2}", normalized)
     if dated and dated[1] in pricing:
-        return dated[1], pricing[dated[1]]
+        return _price_at(dated[1], pricing[dated[1]], requested_at)
 
     alias = resolve_model_alias(normalized, aliases)
     if not alias or (alias == "gpt-5" and normalized.startswith("gpt-5.")):
         return None
     for key, value in pricing.items():
         if key.lower() == alias.lower():
-            return key, value
+            return _price_at(key, value, requested_at)
     return None
 
 
@@ -647,7 +679,7 @@ def calculate_costs(
     for item in items:
         model = item.model
         usage = item.usage
-        resolved = get_pricing_for_model(model, pricing, aliases)
+        resolved = get_pricing_for_model(model, pricing, aliases, requested_at=item.requested_at)
         if not resolved:
             continue
         canonical, price = resolved
